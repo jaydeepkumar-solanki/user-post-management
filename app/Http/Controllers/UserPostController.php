@@ -2,96 +2,173 @@
 
 namespace App\Http\Controllers;
 
-use Illuminate\Http\Request;
 use App\Models\Post;
-use Illuminate\Support\Facades\DB;
+use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Log;
+use Throwable;
 
 class UserPostController extends Controller
 {
-    public function create(){
+    public function create()
+    {
         return view('user.post');
     }
 
-    public function store(Request $request){
-
-        $request->validate([
-            'post_title' => 'required',
-            'image' => 'required'
+    public function store(Request $request)
+    {
+        $validated = $request->validate([
+            'post_title' => 'required|string|max:255',
+            'description' => 'nullable|string',
+            'image' => 'required|image|mimes:jpg,jpeg,png,webp|max:2048',
         ]);
-        try{
-            return DB::transaction(function() use($request){
-                $userId = Auth::user()->id;
 
-                $imageName = null;
-                
-                if($request->hasFile('image')){
-                    $image = $request->image;
+        $uploadedPublicId = null;
 
-                    $imageName = time().'_'.$image->getClientOriginalName();
+        try {
+            $upload = cloudinary()->uploadApi()->upload(
+                $request->file('image')->getRealPath(),
+                ['folder' => 'user-post-management/posts']
+            );
 
-                    $image->move(public_path('post/images'),$imageName);
+            $uploadedPublicId = $upload['public_id'];
+
+            Post::create([
+                'user_id' => Auth::id(),
+                'post_title' => $validated['post_title'],
+                'description' => $validated['description'] ?? null,
+                'image' => $upload['secure_url'],
+                'image_public_id' => $uploadedPublicId,
+            ]);
+
+            return redirect()
+                ->route('dashboard.index')
+                ->with('success', 'Post created successfully');
+        } catch (Throwable $e) {
+            if ($uploadedPublicId) {
+                try {
+                    cloudinary()->uploadApi()->destroy($uploadedPublicId);
+                } catch (Throwable $cleanupError) {
+                    Log::error('Cloudinary cleanup failed', [
+                        'message' => $cleanupError->getMessage(),
+                    ]);
                 }
+            }
 
-                Post::create([
-                    'user_id' => $userId,
-                    'post_title' => $request->post_title,
-                    'description' => $request->description,
-                    'image' => $imageName,
-                ]);
+            Log::error('Post creation failed', [
+                'message' => $e->getMessage(),
+            ]);
 
-                return redirect()->route('dashboard.index')->with('success','Post created successfully');
-            });
-        }catch(\Exception $e){
-            \Log::error("error",["message"=> $e->getMessage()]);
-            return redirect()->back()->with('error','something went wrong');
+            return back()
+                ->withInput()
+                ->with('error', 'Unable to create post. Please try again.');
         }
     }
 
-    public function edit($id){
-        $post = Post::where('id',$id)->first();
-        return view('user.postEdit',compact('post'));
+    public function edit($id)
+    {
+        $post = Post::where('user_id', Auth::id())
+            ->findOrFail($id);
+
+        return view('user.postEdit', compact('post'));
     }
 
-    public function update(Request $request,$id){
-        try{
-            return DB::transaction(function() use($request,$id){
+    public function update(Request $request, $id)
+    {
+        $validated = $request->validate([
+            'post_title' => 'required|string|max:255',
+            'description' => 'nullable|string',
+            'image' => 'nullable|image|mimes:jpg,jpeg,png,webp|max:2048',
+        ]);
 
-                $post = Post::findOrFail($id);
+        $post = Post::where('user_id', Auth::id())
+            ->findOrFail($id);
 
-                $userId = Auth::user()->id;
-                
-                $imageName = $post->image; // keep old image by default
+        $newPublicId = null;
+        $oldPublicId = $post->image_public_id;
 
-                if($request->hasFile('image')){
-                    $image = $request->image;
+        try {
+            $imageUrl = $post->image;
 
-                    $imageName = time().'_'.$image->getClientOriginalName();
+            if ($request->hasFile('image')) {
+                $upload = cloudinary()->uploadApi()->upload(
+                    $request->file('image')->getRealPath(),
+                    ['folder' => 'user-post-management/posts']
+                );
 
-                    $image->move(public_path('post/images'),$imageName);
+                $newPublicId = $upload['public_id'];
+                $imageUrl = $upload['secure_url'];
+            }
+
+            $post->update([
+                'post_title' => $validated['post_title'],
+                'description' => $validated['description'] ?? null,
+                'image' => $imageUrl,
+                'image_public_id' => $newPublicId ?? $oldPublicId,
+            ]);
+
+            // Delete the previous image only after the database update succeeds.
+            if ($newPublicId && $oldPublicId) {
+                try {
+                    cloudinary()->uploadApi()->destroy($oldPublicId);
+                } catch (Throwable $cleanupError) {
+                    Log::error('Old Cloudinary image deletion failed', [
+                        'public_id' => $oldPublicId,
+                        'message' => $cleanupError->getMessage(),
+                    ]);
                 }
+            }
 
-                $post->update([
-                    'user_id' => $userId,
-                    'post_title' => $request->post_title,
-                    'description' => $request->description,
-                    'image' => $imageName,
-                ]);
+            return redirect()
+                ->route('dashboard.index')
+                ->with('success', 'Post updated successfully');
+        } catch (Throwable $e) {
+            if ($newPublicId) {
+                try {
+                    cloudinary()->uploadApi()->destroy($newPublicId);
+                } catch (Throwable $cleanupError) {
+                    Log::error('New Cloudinary image cleanup failed', [
+                        'message' => $cleanupError->getMessage(),
+                    ]);
+                }
+            }
 
-                return redirect()->route('dashboard.index')->with('success','Post updated successfully');
-            });
-        }catch(\Exception $e){
-            \Log::error("error",["message"=> $e->getMessage()]);
-            return redirect()->back()->with('error','something went wrong');
+            Log::error('Post update failed', [
+                'message' => $e->getMessage(),
+            ]);
+
+            return back()
+                ->withInput()
+                ->with('error', 'Unable to update post. Please try again.');
         }
     }
 
-    public function destroy($id){
-        $post = Post::where('id',$id)->first();
+    public function destroy($id)
+    {
+        $post = Post::where('user_id', Auth::id())
+            ->findOrFail($id);
 
-        $post->delete();
+        try {
+            $post->delete();
 
-        return redirect()->back()->with('success','Post Deleted successfully');
+            if ($post->image_public_id) {
+                try {
+                    cloudinary()->uploadApi()->destroy($post->image_public_id);
+                } catch (Throwable $cleanupError) {
+                    Log::error('Cloudinary image deletion failed', [
+                        'public_id' => $post->image_public_id,
+                        'message' => $cleanupError->getMessage(),
+                    ]);
+                }
+            }
+
+            return back()->with('success', 'Post deleted successfully');
+        } catch (Throwable $e) {
+            Log::error('Post deletion failed', [
+                'message' => $e->getMessage(),
+            ]);
+
+            return back()->with('error', 'Unable to delete post.');
+        }
     }
 }

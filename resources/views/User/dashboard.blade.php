@@ -123,17 +123,22 @@
 
                                 {{-- Image --}}
                                 <td class="px-6 py-4">
-
                                     @if ($post->image)
-                                        <img src="{{ asset('post/images/' . $post->image) }}" alt="{{ $post->post_title }}"
-                                            class="h-12 w-12 rounded-xl border border-slate-200 object-cover">
+                                        @php
+                                            $imageUrl = Str::startsWith($post->image, ['http://', 'https://'])
+                                                ? $post->image
+                                                : asset('post/images/' . $post->image);
+                                        @endphp
+
+                                        <img src="{{ $imageUrl }}" alt="{{ $post->post_title }}"
+                                            class="h-16 w-20 rounded-lg border border-slate-200 object-cover"
+                                            loading="lazy">
                                     @else
                                         <div
-                                            class="flex h-12 w-12 items-center justify-center rounded-xl bg-slate-100 text-slate-400">
-                                            <i class="fa-solid fa-image"></i>
+                                            class="flex h-16 w-20 items-center justify-center rounded-lg bg-slate-100 text-slate-400">
+                                            <i class="fa-solid fa-image text-xl"></i>
                                         </div>
                                     @endif
-
                                 </td>
 
                                 {{-- Actions --}}

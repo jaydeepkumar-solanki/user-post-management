@@ -12,6 +12,7 @@ class Post extends Model
         'post_title',
         'description',
         'image',
+        'image_public_id',
     ];
 
     public function user(): BelongsTo

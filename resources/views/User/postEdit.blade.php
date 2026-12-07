@@ -94,16 +94,23 @@
                 </div>
 
                 {{-- Existing Image --}}
+                {{-- Existing Image --}}
                 <div>
 
                     <label class="mb-3 block text-sm font-semibold text-slate-700">
                         Current Post Image
                     </label>
 
-                    @if ($post->image && file_exists(public_path('post/images/' . $post->image)))
+                    @if ($post->image)
+                        @php
+                            $imageUrl = Str::startsWith($post->image, ['http://', 'https://'])
+                                ? $post->image
+                                : asset('post/images/' . $post->image);
+                        @endphp
+
                         <div class="inline-block rounded-xl border border-slate-200 bg-slate-50 p-3">
 
-                            <img src="{{ asset('post/images/' . $post->image) }}" alt="{{ $post->post_title }}"
+                            <img src="{{ $imageUrl }}" alt="{{ $post->post_title }}"
                                 class="max-h-56 max-w-full rounded-lg object-contain">
 
                             <p class="mt-2 text-xs text-slate-500">
